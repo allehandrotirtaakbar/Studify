@@ -3,6 +3,7 @@ import { cors } from 'hono/cors'
 import type { AuthBindings, AuthVariables } from './middleware/auth'
 import authRoutes from './routes/auth'
 import meRoutes from './routes/me'
+import semesterRoutes from './routes/semesters'
 
 export type AppEnv = {
   Bindings: AuthBindings & {
@@ -31,6 +32,7 @@ app.get('/api/health', (c) => c.json({ ok: true }))
 const routes = app
   .route('/api/auth', authRoutes)
   .route('/api/me', meRoutes)
+  .route('/api/semesters', semesterRoutes)
 
 export type AppType = typeof routes
 export default app

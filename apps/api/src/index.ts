@@ -4,6 +4,7 @@ import type { AuthBindings, AuthVariables } from './middleware/auth'
 import authRoutes from './routes/auth'
 import meRoutes from './routes/me'
 import semesterRoutes from './routes/semesters'
+import courseRoutes from './routes/courses'
 
 export type AppEnv = {
   Bindings: AuthBindings & {

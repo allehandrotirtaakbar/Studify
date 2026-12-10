@@ -1,8 +1,10 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
-import { requireAuth, type AuthBindings, type AuthVariables } from './middleware/auth'
+import type { AuthBindings, AuthVariables } from './middleware/auth'
+import authRoutes from './routes/auth'
+import meRoutes from './routes/me'
 
-type AppEnv = {
+export type AppEnv = {
   Bindings: AuthBindings & {
     DB: D1Database
     BUCKET: R2Bucket
@@ -26,9 +28,9 @@ app.use(
 
 app.get('/api/health', (c) => c.json({ ok: true }))
 
-// Contoh uji middleware proteksi (nantinya dipindah ke route terpisah)
-app.get('/api/protected-check', requireAuth, (c) => {
-  return c.json({ ok: true, userId: c.get('userId') })
-})
+const routes = app
+  .route('/api/auth', authRoutes)
+  .route('/api/me', meRoutes)
 
+export type AppType = typeof routes
 export default app

@@ -5,6 +5,7 @@ import authRoutes from './routes/auth'
 import meRoutes from './routes/me'
 import semesterRoutes from './routes/semesters'
 import courseRoutes from './routes/courses'
+import taskRoutes from './routes/tasks'
 
 export type AppEnv = {
   Bindings: AuthBindings & {

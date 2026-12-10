@@ -6,6 +6,7 @@ import HomeView from '../views/HomeView.vue'
 import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
 import TasksView from '../views/TasksView.vue'
+import ProfileView from '../views/ProfileView.vue'
 
 const ShellPlaceholder = {
   components: { AppShell },
@@ -49,10 +50,10 @@ const routes: RouteRecordRaw[] = [
     component: CoursesView,
     meta: { requiresAuth: true },
   },
-  {
+{
     path: '/profile',
     name: 'profile',
-    component: ShellPlaceholder,
+    component: ProfileView,
     meta: { requiresAuth: true },
   },
   {

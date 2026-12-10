@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AppShell from '../components/AppShell.vue'
 import { useAuthStore } from '../stores/auth'
+import CoursesView from '../views/CoursesView.vue'
 import HomeView from '../views/HomeView.vue'
 import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
@@ -45,7 +46,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/courses',
     name: 'courses',
-    component: ShellPlaceholder,
+    component: CoursesView,
     meta: { requiresAuth: true },
   },
   {

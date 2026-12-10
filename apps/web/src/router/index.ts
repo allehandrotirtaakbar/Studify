@@ -4,6 +4,7 @@ import { useAuthStore } from '../stores/auth'
 import HomeView from '../views/HomeView.vue'
 import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
+import TasksView from '../views/TasksView.vue'
 
 const ShellPlaceholder = {
   components: { AppShell },
@@ -38,7 +39,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/tasks',
     name: 'tasks',
-    component: ShellPlaceholder,
+    component: TasksView,
     meta: { requiresAuth: true },
   },
   {

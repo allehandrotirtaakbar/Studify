@@ -1,45 +1,55 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import AppShell from '../components/AppShell.vue'
 import { useAuthStore } from '../stores/auth'
+import LoginView from '../views/LoginView.vue'
+import RegisterView from '../views/RegisterView.vue'
 
-const PlaceholderView = {
-  template: '<div class="p-6 text-sm opacity-75">Halaman sedang disiapkan...</div>',
+const ShellPlaceholder = {
+  components: { AppShell },
+  template: `
+    <AppShell>
+      <div class="rounded-xl border border-stone-300/80 bg-white p-6 dark:border-zinc-800 dark:bg-[#181A1F]">
+        <p class="text-sm text-zinc-600 dark:text-zinc-400">Halaman sedang disiapkan pada langkah berikutnya.</p>
+      </div>
+    </AppShell>
+  `,
 }
 
 const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'login',
-    component: PlaceholderView,
+    component: LoginView,
     meta: { guestOnly: true },
   },
   {
     path: '/register',
     name: 'register',
-    component: PlaceholderView,
+    component: RegisterView,
     meta: { guestOnly: true },
   },
   {
     path: '/',
     name: 'home',
-    component: PlaceholderView,
+    component: ShellPlaceholder,
     meta: { requiresAuth: true },
   },
   {
     path: '/tasks',
     name: 'tasks',
-    component: PlaceholderView,
+    component: ShellPlaceholder,
     meta: { requiresAuth: true },
   },
   {
     path: '/courses',
     name: 'courses',
-    component: PlaceholderView,
+    component: ShellPlaceholder,
     meta: { requiresAuth: true },
   },
   {
     path: '/profile',
     name: 'profile',
-    component: PlaceholderView,
+    component: ShellPlaceholder,
     meta: { requiresAuth: true },
   },
   {

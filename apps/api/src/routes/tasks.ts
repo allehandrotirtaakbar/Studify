@@ -107,7 +107,6 @@ taskRoutes.get('/', async (c) => {
 
   const db = createDb(c.env.DB)
 
-  // Ambil daftar mata kuliah milik user untuk lookup & filter semester
   const userCourses = await db
     .select({
       id: courses.id,
@@ -121,17 +120,18 @@ taskRoutes.get('/', async (c) => {
   const courseMap = new Map(userCourses.map((item) => [item.id, item]))
 
   if (semesterId) {
-    const sem = await db
+    const semRows = await db
       .select({ id: semesters.id, userId: semesters.userId })
       .from(semesters)
       .where(eq(semesters.id, semesterId))
       .limit(1)
 
-    if (sem.length === 0) {
+    const sem = semRows[0]
+    if (!sem) {
       return jsonError(c, 404, 'SEMESTER_NOT_FOUND', 'Semester tidak ditemukan')
     }
 
-    if (sem[0].userId !== userId) {
+    if (sem.userId !== userId) {
       return jsonError(c, 403, 'FORBIDDEN', 'Anda tidak berhak mengakses semester ini')
     }
   }
@@ -372,17 +372,18 @@ taskRoutes.patch(
 
     let nextCourseId = target.courseId
     if (body.courseId !== undefined && body.courseId !== target.courseId) {
-      const foundCourse = await db
+      const foundCourseRows = await db
         .select({ id: courses.id, userId: courses.userId })
         .from(courses)
         .where(eq(courses.id, body.courseId))
         .limit(1)
 
-      if (foundCourse.length === 0) {
+      const targetCourse = foundCourseRows[0]
+      if (!targetCourse) {
         return jsonError(c, 404, 'COURSE_NOT_FOUND', 'Mata kuliah tujuan tidak ditemukan')
       }
 
-      if (foundCourse[0].userId !== userId) {
+      if (targetCourse.userId !== userId) {
         return jsonError(
           c,
           403,

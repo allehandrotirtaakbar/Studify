@@ -20,7 +20,9 @@ function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false
   let diff = 0
   for (let i = 0; i < a.length; i++) {
-    diff |= a[i] ^ b[i]
+    const byteA = a[i] ?? 0
+    const byteB = b[i] ?? 0
+    diff |= byteA ^ byteB
   }
   return diff === 0
 }
@@ -63,11 +65,17 @@ export async function verifyPassword(password: string, storedHash: string): Prom
     return false
   }
 
+  const rawSalt = parts[2]
+  const rawExpected = parts[3]
+  if (!rawSalt || !rawExpected) {
+    return false
+  }
+
   let salt: Uint8Array
   let expected: Uint8Array
   try {
-    salt = fromHex(parts[2])
-    expected = fromHex(parts[3])
+    salt = fromHex(rawSalt)
+    expected = fromHex(rawExpected)
   } catch {
     return false
   }

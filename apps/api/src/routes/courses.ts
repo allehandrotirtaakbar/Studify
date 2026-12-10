@@ -61,17 +61,18 @@ courseRoutes.get('/', async (c) => {
   const db = createDb(c.env.DB)
 
   if (semesterId) {
-    const sem = await db
+    const semRows = await db
       .select({ id: semesters.id, userId: semesters.userId })
       .from(semesters)
       .where(eq(semesters.id, semesterId))
       .limit(1)
 
-    if (sem.length === 0) {
+    const sem = semRows[0]
+    if (!sem) {
       return jsonError(c, 404, 'SEMESTER_NOT_FOUND', 'Semester tidak ditemukan')
     }
 
-    if (sem[0].userId !== userId) {
+    if (sem.userId !== userId) {
       return jsonError(c, 403, 'FORBIDDEN', 'Anda tidak berhak mengakses semester ini')
     }
   }
@@ -114,18 +115,18 @@ courseRoutes.post(
     const body = c.req.valid('json')
     const db = createDb(c.env.DB)
 
-    // Pastikan semester ada dan milik user yang sedang login
-    const sem = await db
+    const semRows = await db
       .select({ id: semesters.id, userId: semesters.userId })
       .from(semesters)
       .where(eq(semesters.id, body.semesterId))
       .limit(1)
 
-    if (sem.length === 0) {
+    const sem = semRows[0]
+    if (!sem) {
       return jsonError(c, 404, 'SEMESTER_NOT_FOUND', 'Semester tidak ditemukan')
     }
 
-    if (sem[0].userId !== userId) {
+    if (sem.userId !== userId) {
       return jsonError(
         c,
         403,
@@ -134,7 +135,6 @@ courseRoutes.post(
       )
     }
 
-    // Cegah nama mata kuliah kembar dalam satu semester
     const duplicate = await db
       .select({ id: courses.id })
       .from(courses)

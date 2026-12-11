@@ -15,3 +15,39 @@
     color: #F4F4F5;
   }
 }
+
+@layer components {
+  /* Pastikan input, textarea, dan select di luar mode dark tetap berteks gelap */
+  html:not(.dark) input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  html:not(.dark) textarea,
+  html:not(.dark) select {
+    color: #18181B;
+  }
+
+  /* Di mode dark, samakan input & textarea dengan surface gelap Studify */
+  html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  html.dark textarea {
+    background-color: #181A1F;
+    color: #F4F4F5;
+    border-color: #3F3F46;
+    caret-color: #F4F4F5;
+  }
+
+  /* Cegah autofill browser mengubah latar jadi putih pucat dengan teks putih */
+  html:not(.dark) input:-webkit-autofill,
+  html:not(.dark) input:-webkit-autofill:hover,
+  html:not(.dark) input:-webkit-autofill:focus {
+    -webkit-text-fill-color: #18181B;
+    -webkit-box-shadow: 0 0 0 1000px #FFFFFF inset;
+    transition: background-color 9999s ease-in-out 0s;
+  }
+
+  html.dark input:-webkit-autofill,
+  html.dark input:-webkit-autofill:hover,
+  html.dark input:-webkit-autofill:focus {
+    -webkit-text-fill-color: #F4F4F5;
+    -webkit-box-shadow: 0 0 0 1000px #181A1F inset;
+    caret-color: #F4F4F5;
+    transition: background-color 9999s ease-in-out 0s;
+  }
+}

@@ -55,6 +55,11 @@ const successMessage = ref<string | null>(null)
 const newSemesterName = ref('')
 const creatingSemester = ref(false)
 const activatingSemesterId = ref<string | null>(null)
+const editingSemester = ref<SemesterItem | null>(null)
+const editSemesterName = ref('')
+const semesterFormError = ref<string | null>(null)
+const savingSemester = ref(false)
+const deletingSemesterId = ref<string | null>(null)
 
 // Course modal state
 const isCourseModalOpen = ref(false)
@@ -88,7 +93,8 @@ async function loadSemesters() {
   })
   if (res.ok && res.data?.semesters) {
     semesters.value = res.data.semesters
-    if (!selectedSemesterId.value) {
+    if (!res.data.semesters.some((sem) => sem.id === selectedSemesterId.value)) {
+      selectedSemesterId.value = ''
       const active = res.data.semesters.find((s) => s.isActive)
       if (active) {
         selectedSemesterId.value = active.id
@@ -164,10 +170,11 @@ async function handleActivateSemester(semesterId: string) {
 
   try {
     const res = await apiRequest<{ semester: SemesterItem }>(
-      `/api/semesters/${encodeURIComponent(semesterId)}/activate`,
+      `/api/semesters/${encodeURIComponent(semesterId)}`,
       {
         method: 'PATCH',
         token: auth.token,
+        body: { isActive: true },
       }
     )
 
@@ -182,6 +189,79 @@ async function handleActivateSemester(semesterId: string) {
     errorMessage.value = 'Tidak dapat terhubung ke server.'
   } finally {
     activatingSemesterId.value = null
+  }
+}
+
+function openEditSemesterModal(semester: SemesterItem) {
+  editingSemester.value = semester
+  editSemesterName.value = semester.name
+  semesterFormError.value = null
+}
+
+function closeSemesterModal() {
+  if (savingSemester.value) return
+  editingSemester.value = null
+  semesterFormError.value = null
+}
+
+async function handleEditSemester() {
+  if (!auth.token || !editingSemester.value || savingSemester.value) return
+  const name = editSemesterName.value.trim()
+  semesterFormError.value = null
+  if (!name || name.length > 80) {
+    semesterFormError.value = 'Nama semester wajib diisi, maksimal 80 karakter.'
+    return
+  }
+  savingSemester.value = true
+  errorMessage.value = null
+  successMessage.value = null
+  try {
+    const res = await apiRequest<{ semester: SemesterItem }>(
+      `/api/semesters/${encodeURIComponent(editingSemester.value.id)}`,
+      { method: 'PATCH', token: auth.token, body: { name } }
+    )
+    if (!res.ok || !res.data?.semester) {
+      semesterFormError.value = res.errorMessage ?? 'Gagal memperbarui semester.'
+      return
+    }
+    semesters.value = semesters.value.map((sem) =>
+      sem.id === res.data!.semester.id ? res.data!.semester : sem
+    )
+    editingSemester.value = null
+    successMessage.value = 'Semester berhasil diperbarui.'
+  } catch {
+    semesterFormError.value = 'Tidak dapat terhubung ke server.'
+  } finally {
+    savingSemester.value = false
+  }
+}
+
+async function handleDeleteSemester(semester: SemesterItem) {
+  if (!auth.token || deletingSemesterId.value) return
+  if (!window.confirm(`Hapus semester "${semester.name}"? Semua mata kuliah dan tugas terkait akan ikut terhapus.`)) return
+  deletingSemesterId.value = semester.id
+  errorMessage.value = null
+  successMessage.value = null
+  try {
+    const res = await apiRequest<{ deleted: boolean; id: string }>(
+      `/api/semesters/${encodeURIComponent(semester.id)}`,
+      { method: 'DELETE', token: auth.token }
+    )
+    if (!res.ok) {
+      errorMessage.value = res.errorMessage ?? 'Gagal menghapus semester.'
+      return
+    }
+    semesters.value = semesters.value.filter((sem) => sem.id !== semester.id)
+    courses.value = courses.value.filter((course) => course.semesterId !== semester.id)
+    if (selectedSemesterId.value === semester.id) {
+      selectedSemesterId.value = semesters.value.find((sem) => sem.isActive)?.id ?? ''
+    }
+    successMessage.value = 'Semester berhasil dihapus.'
+    await refreshAll()
+  } catch {
+    errorMessage.value = 'Tidak dapat terhubung ke server.'
+  } finally {
+    deletingSemesterId.value = null
   }
 }
 
@@ -431,15 +511,29 @@ onMounted(async () => {
               </div>
             </div>
 
+            <div class="flex shrink-0 flex-wrap items-center justify-end gap-1">
             <button
               v-if="!sem.isActive"
               type="button"
-              :disabled="activatingSemesterId === sem.id"
+              :disabled="!!activatingSemesterId || !!deletingSemesterId"
               class="shrink-0 rounded-md border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 transition hover:border-[#1E4D3B] hover:text-[#1E4D3B] disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200"
               @click="handleActivateSemester(sem.id)"
             >
               {{ activatingSemesterId === sem.id ? '...' : 'Aktifkan' }}
             </button>
+            <button type="button" aria-label="Edit semester" title="Edit semester"
+              :disabled="!!deletingSemesterId || !!activatingSemesterId"
+              class="rounded-md p-1.5 text-zinc-500 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+              @click="openEditSemesterModal(sem)">
+              <Pencil class="h-3.5 w-3.5" />
+            </button>
+            <button type="button" aria-label="Hapus semester" title="Hapus semester"
+              :disabled="!!deletingSemesterId || !!activatingSemesterId"
+              class="rounded-md p-1.5 text-zinc-500 hover:bg-[#B84A27]/10 hover:text-[#B84A27] dark:hover:text-rose-400 disabled:opacity-50"
+              @click="handleDeleteSemester(sem)">
+              <Trash2 class="h-3.5 w-3.5" />
+            </button>
+            </div>
           </div>
         </div>
       </section>
@@ -557,6 +651,27 @@ onMounted(async () => {
           </article>
         </div>
       </section>
+    </div>
+
+    <!-- Modal Edit Semester -->
+    <div v-if="editingSemester"
+      class="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4 backdrop-blur-2xs"
+      @click.self="closeSemesterModal">
+      <div role="dialog" aria-modal="true" aria-labelledby="edit-semester-title"
+        class="w-full max-w-md rounded-xl border border-stone-300 bg-white p-6 shadow-lg dark:border-zinc-800 dark:bg-[#181A1F]">
+        <h2 id="edit-semester-title" class="mb-4 text-lg font-bold">Edit Semester</h2>
+        <form class="space-y-4" @submit.prevent="handleEditSemester">
+          <label for="edit-semester-name" class="block text-xs font-semibold">Nama Semester</label>
+          <input id="edit-semester-name" v-model="editSemesterName" required maxlength="80"
+            :disabled="savingSemester"
+            class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3.5 py-2 text-sm text-zinc-900 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+          <p v-if="semesterFormError" role="alert" class="text-xs text-[#B84A27] dark:text-rose-300">{{ semesterFormError }}</p>
+          <div class="flex justify-end gap-2">
+            <button type="button" :disabled="savingSemester" class="rounded-lg border border-stone-300 px-4 py-2 text-xs font-semibold dark:border-zinc-700" @click="closeSemesterModal">Batal</button>
+            <button type="submit" :disabled="savingSemester" class="rounded-lg bg-[#1E4D3B] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 dark:bg-emerald-700">{{ savingSemester ? 'Menyimpan...' : 'Simpan Perubahan' }}</button>
+          </div>
+        </form>
+      </div>
     </div>
 
     <!-- Modal Tambah / Edit Mata Kuliah -->

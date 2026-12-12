@@ -31,7 +31,7 @@ export async function parseApiError(res: Response, fallbackMessage: string): Pro
   return fallbackMessage
 }
 
-function buildUrl(path: string): string {
+export function buildUrl(path: string): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
   return `${baseUrl}${normalizedPath}`
 }

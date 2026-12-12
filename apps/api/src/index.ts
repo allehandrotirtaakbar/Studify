@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import type { AuthBindings, AuthVariables } from './middleware/auth'
+import attachmentRoutes, { taskAttachmentRoutes } from './routes/attachments'
 import authRoutes from './routes/auth'
 import courseRoutes from './routes/courses'
 import dashboardRoutes from './routes/dashboard'
@@ -39,6 +40,8 @@ const routes = app
   .route('/api/courses', courseRoutes)
   .route('/api/tasks', taskRoutes)
   .route('/api/dashboard', dashboardRoutes)
+  .route('/api/tasks', taskAttachmentRoutes)
+  .route('/api/attachments', attachmentRoutes)
 
 export type AppType = typeof routes
 export default app

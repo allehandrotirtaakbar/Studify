@@ -3,13 +3,15 @@ import { zValidator } from '@hono/zod-validator'
 import { and, desc, eq, ne } from 'drizzle-orm'
 import { z } from 'zod'
 import { createDb } from '../db'
-import { semesters } from '../db/schema'
+import { courses, semesters } from '../db/schema'
 import { formatZodErrors, jsonError } from '../lib/validation'
+import { deleteObjects, findAttachmentKeys } from '../lib/attachments'
 import { requireAuth, type AuthBindings, type AuthVariables } from '../middleware/auth'
 
 type SemesterRouteEnv = {
   Bindings: AuthBindings & {
     DB: D1Database
+    BUCKET: R2Bucket
   }
   Variables: AuthVariables
 }
@@ -259,9 +261,13 @@ semesterRoutes.delete('/:id', async (c) => {
     return jsonError(c, 403, 'FORBIDDEN', 'Anda tidak berhak menghapus semester ini')
   }
 
+  const fileKeys = await findAttachmentKeys(db, eq(courses.semesterId, semesterId))
+
   await db
     .delete(semesters)
     .where(and(eq(semesters.id, semesterId), eq(semesters.userId, userId)))
+
+  await deleteObjects(c.env.BUCKET, fileKeys)
 
   return c.json({ deleted: true, id: semesterId })
 })

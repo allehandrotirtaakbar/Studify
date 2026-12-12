@@ -87,20 +87,16 @@ dashboardRoutes.get('/', async (c) => {
   const remindDays = user.remindDays > 0 ? user.remindDays : 3
   const upcomingLimitIso = new Date(nowMs + remindDays * 24 * 60 * 60 * 1000).toISOString()
 
-  // Awal minggu berjalan (Senin 00:00:00 UTC) untuk progres minggu ini
-  const nowDate = new Date(nowMs)
-  const dayOfWeek = nowDate.getUTCDay() // 0 = Minggu, 1 = Senin ...
-  const diffToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1
+  // Awal minggu berjalan: Senin 00:00 WIB (UTC+7, tanpa daylight saving)
+  const WIB_OFFSET_MS = 7 * 60 * 60 * 1000
+  const wibNow = new Date(nowMs + WIB_OFFSET_MS) // getUTC* di sini = jam dinding WIB
+  const diffToMonday = (wibNow.getUTCDay() + 6) % 7 // Senin = 0 ... Minggu = 6
   const weekStartIso = new Date(
     Date.UTC(
-      nowDate.getUTCFullYear(),
-      nowDate.getUTCMonth(),
-      nowDate.getUTCDate() - diffToMonday,
-      0,
-      0,
-      0,
-      0
-    )
+      wibNow.getUTCFullYear(),
+      wibNow.getUTCMonth(),
+      wibNow.getUTCDate() - diffToMonday
+    ) - WIB_OFFSET_MS
   ).toISOString()
 
   let overdueCount = 0

@@ -1,5 +1,5 @@
-import { bindings, defineConfig } from 'cf/config'
-import * as entrypoint from './src/index.ts' with { type: 'cf-worker' }
+import { bindings, defineConfig } from 'cf/config';
+import * as entrypoint from './src/index.ts' with { type: 'cf-worker' };
 
 export default defineConfig({
   worker: {
@@ -9,6 +9,9 @@ export default defineConfig({
     env: {
       DB: bindings.d1(),
       JWT_SECRET: bindings.secret(),
+      BUCKET: bindings.r2({
+        name: 'studify-attachments',
+      }),
     },
   },
-})
+});

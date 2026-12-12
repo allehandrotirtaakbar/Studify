@@ -76,16 +76,27 @@ export const attachments = sqliteTable(
   'attachments',
   {
     id: text('id').primaryKey(),
+
     taskId: text('task_id')
       .notNull()
-      .references(() => tasks.id, { onDelete: 'cascade' }),
+      .references(() => tasks.id, {
+        onDelete: 'cascade',
+      }),
+
     userId: text('user_id')
       .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
+      .references(() => users.id, {
+        onDelete: 'cascade',
+      }),
+
     r2Key: text('r2_key').notNull(),
+
     fileName: text('file_name').notNull(),
+
     mimeType: text('mime_type').notNull(),
+
     sizeBytes: integer('size_bytes').notNull(),
+
     createdAt: text('created_at').notNull(),
   },
   (table) => [

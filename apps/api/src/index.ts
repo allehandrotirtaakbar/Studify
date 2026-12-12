@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { sendReminders, type ReminderEnv } from './cron/reminders'
 import type { AuthBindings, AuthVariables } from './middleware/auth'
 import attachmentRoutes, { taskAttachmentRoutes } from './routes/attachments'
 import authRoutes from './routes/auth'
@@ -44,4 +45,10 @@ const routes = app
   .route('/api/attachments', attachmentRoutes)
 
 export type AppType = typeof routes
-export default app
+export default {
+  fetch: app.fetch,
+  // Dipanggil oleh Cron Trigger (jadwalnya ada di cloudflare.config.ts)
+  scheduled(_event, env, ctx) {
+    ctx.waitUntil(sendReminders(env))
+  },
+} satisfies ExportedHandler<ReminderEnv & AppEnv['Bindings']>

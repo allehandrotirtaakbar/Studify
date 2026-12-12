@@ -1,9 +1,12 @@
+
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   CheckCircle2,
   Circle,
   Clock,
+  Eye,
   Pencil,
   Plus,
   Repeat,
@@ -59,6 +62,8 @@ interface TasksResponse {
 }
 
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 
 const semesters = ref<SemesterItem[]>([])
 const courses = ref<CourseItem[]>([])
@@ -94,57 +99,148 @@ const formPriority = ref<'low' | 'medium' | 'high'>('medium')
 const formRepeatRule = ref<'none' | 'weekly'>('none')
 const formError = ref<string | null>(null)
 
+// Deadline timer
+const now = ref(Date.now())
+let deadlineTimer: ReturnType<typeof setInterval> | undefined
+
+// Request tracking
+let latestRequest = 0
+let initialized = false
+let searchDebounce: ReturnType<typeof setTimeout> | null = null
+
 const filteredCourseOptions = computed(() => {
   if (!selectedSemester.value) return courses.value
-  return courses.value.filter((c) => c.semesterId === selectedSemester.value)
+
+  return courses.value.filter(
+    (c) => c.semesterId === selectedSemester.value
+  )
 })
 
 const modalCourseOptions = computed(() => {
   if (!selectedSemester.value) return courses.value
-  const inSemester = courses.value.filter((c) => c.semesterId === selectedSemester.value)
+
+  const inSemester = courses.value.filter(
+    (c) => c.semesterId === selectedSemester.value
+  )
+
   return inSemester.length > 0 ? inSemester : courses.value
 })
 
+// ========================================
+// DATE & DEADLINE HELPERS
+// ========================================
+
 function toDatetimeLocalValue(isoString?: string): string {
-  const baseDate = isoString ? new Date(isoString) : new Date(Date.now() + 24 * 60 * 60 * 1000)
+  const baseDate = isoString
+    ? new Date(isoString)
+    : new Date(Date.now() + 24 * 60 * 60 * 1000)
+
   if (Number.isNaN(baseDate.getTime())) return ''
-  const offsetMs = baseDate.getTimezoneOffset() * 60_000
-  const localDate = new Date(baseDate.getTime() - offsetMs)
-  return localDate.toISOString().slice(0, 16)
+
+  // UTC to WIB (UTC+7)
+  const wibDate = new Date(
+    baseDate.getTime() + 7 * 60 * 60 * 1000
+  )
+
+  return wibDate.toISOString().slice(0, 16)
 }
 
 function formatDueDate(iso: string): string {
   const date = new Date(iso)
+
   if (Number.isNaN(date.getTime())) return iso
+
   return new Intl.DateTimeFormat('id-ID', {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
-  }).format(date)
+    timeZone: 'Asia/Jakarta',
+  }).format(date) + ' WIB'
 }
 
 function isTaskOverdue(task: TaskItem): boolean {
   if (task.status === 'done') return false
-  return new Date(task.dueAt).getTime() < Date.now()
+
+  return new Date(task.dueAt).getTime() < now.value
+}
+
+function isTaskDueSoon(task: TaskItem): boolean {
+  if (task.status === 'done') return false
+
+  const diff = new Date(task.dueAt).getTime() - now.value
+
+  return diff >= 0 && diff <= 3 * 24 * 60 * 60 * 1000
+}
+
+function getRemainingTime(task: TaskItem): string {
+  if (task.status === 'done') return 'Selesai'
+
+  const diff = new Date(task.dueAt).getTime() - now.value
+
+  if (Number.isNaN(diff)) return 'Tenggat tidak valid'
+
+  const minutes = Math.floor(Math.abs(diff) / 60_000)
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  const mins = minutes % 60
+
+  let duration = ''
+
+  if (days > 0) {
+    duration = `${days} hari ${hours} jam`
+  } else if (hours > 0) {
+    duration = `${hours} jam ${mins} menit`
+  } else if (mins > 0) {
+    duration = `${mins} menit`
+  } else {
+    duration = 'kurang dari 1 menit'
+  }
+
+  return diff < 0
+    ? `Terlambat ${duration}`
+    : `Tersisa ${duration}`
+}
+
+function deadlineClass(task: TaskItem): string {
+  if (task.status === 'done') {
+    return 'text-zinc-500 dark:text-zinc-400'
+  }
+
+  if (isTaskOverdue(task)) {
+    return 'text-[#B84A27] dark:text-rose-400'
+  }
+
+  if (isTaskDueSoon(task)) {
+    return 'text-orange-600 dark:text-orange-400'
+  }
+
+  return 'text-zinc-500 dark:text-zinc-400'
 }
 
 function priorityBadgeClass(priority: string): string {
   if (priority === 'high') {
     return 'bg-[#B84A27]/12 text-[#B84A27] dark:bg-rose-500/15 dark:text-rose-300'
   }
+
   if (priority === 'low') {
     return 'bg-stone-200/80 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
   }
+
   return 'bg-amber-500/15 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
 }
 
 function priorityLabel(priority: string): string {
   if (priority === 'high') return 'Tinggi'
   if (priority === 'low') return 'Rendah'
+
   return 'Sedang'
 }
+
+// ========================================
+// LOAD SEMESTERS & COURSES
+// ========================================
 
 async function loadMeta() {
   if (!auth.token) return
@@ -154,32 +250,54 @@ async function loadMeta() {
       method: 'GET',
       token: auth.token,
     }),
+
     apiRequest<{ courses: CourseItem[] }>('/api/courses', {
       method: 'GET',
       token: auth.token,
     }),
   ])
 
-  if (semRes.ok && semRes.data?.semesters) {
-    semesters.value = semRes.data.semesters
-    const active = semRes.data.semesters.find((s) => s.isActive)
-    if (active && !selectedSemester.value) {
-      selectedSemester.value = active.id
-    }
+  if (!semRes.ok || !semRes.data) {
+    throw new Error(
+      semRes.errorMessage ?? 'Gagal memuat semester.'
+    )
   }
 
-  if (courseRes.ok && courseRes.data?.courses) {
-    courses.value = courseRes.data.courses
+  if (!courseRes.ok || !courseRes.data) {
+    throw new Error(
+      courseRes.errorMessage ?? 'Gagal memuat mata kuliah.'
+    )
+  }
+
+  semesters.value = semRes.data.semesters
+  courses.value = courseRes.data.courses
+
+  const active = semesters.value.find((s) => s.isActive)
+
+  if (active && !selectedSemester.value) {
+    selectedSemester.value = active.id
   }
 }
 
+// ========================================
+// LOAD TASKS
+// ========================================
+
 async function loadTasks() {
-  if (!auth.token) return
+  if (!auth.token) {
+    loading.value = false
+    errorMessage.value = 'Sesi login tidak tersedia.'
+    return
+  }
+
+  const requestId = ++latestRequest
+
   loading.value = true
   errorMessage.value = null
 
   try {
     const params = new URLSearchParams()
+
     params.set('page', String(currentPage.value))
     params.set('limit', '20')
     params.set('sort', sortBy.value)
@@ -187,38 +305,77 @@ async function loadTasks() {
     if (selectedSemester.value) {
       params.set('semester', selectedSemester.value)
     }
+
     if (selectedCourse.value) {
       params.set('course', selectedCourse.value)
     }
+
     if (selectedStatus.value !== 'all') {
       params.set('status', selectedStatus.value)
     }
+
     if (selectedPriority.value !== 'all') {
       params.set('priority', selectedPriority.value)
     }
+
     if (searchQuery.value.trim()) {
       params.set('q', searchQuery.value.trim())
     }
 
-    const res = await apiRequest<TasksResponse>(`/api/tasks?${params.toString()}`, {
-      method: 'GET',
-      token: auth.token,
-    })
+    const res = await apiRequest<TasksResponse>(
+      `/api/tasks?${params.toString()}`,
+      {
+        method: 'GET',
+        token: auth.token,
+      }
+    )
+
+    if (requestId !== latestRequest) return
 
     if (!res.ok || !res.data) {
-      errorMessage.value = res.errorMessage ?? 'Gagal memuat daftar tugas.'
+      errorMessage.value =
+        res.errorMessage ?? 'Gagal memuat daftar tugas.'
+
       return
     }
 
     tasks.value = res.data.tasks
     totalTasks.value = res.data.pagination.total
     totalPages.value = res.data.pagination.totalPages
+
+    const lastPage = Math.max(1, totalPages.value)
+
+    if (currentPage.value > lastPage) {
+      currentPage.value = lastPage
+      await loadTasks()
+    }
   } catch {
-    errorMessage.value = 'Tidak dapat terhubung ke server.'
+    if (requestId === latestRequest) {
+      errorMessage.value = 'Tidak dapat terhubung ke server.'
+    }
   } finally {
-    loading.value = false
+    if (requestId === latestRequest) {
+      loading.value = false
+    }
   }
 }
+
+// ========================================
+// TASK DETAIL NAVIGATION
+// ========================================
+
+function openTaskDetail(taskId: string) {
+  void router.push({
+    name: 'task-detail',
+    params: {
+      id: taskId,
+    },
+  })
+}
+
+// ========================================
+// CREATE TASK MODAL
+// ========================================
 
 function openCreateModal() {
   editingTask.value = null
@@ -230,12 +387,20 @@ function openCreateModal() {
   formRepeatRule.value = 'none'
 
   const preferredCourse =
-    (selectedCourse.value && courses.value.some((c) => c.id === selectedCourse.value)
-      ? selectedCourse.value
-      : modalCourseOptions.value[0]?.id) || ''
+    (
+      selectedCourse.value &&
+      courses.value.some((c) => c.id === selectedCourse.value)
+        ? selectedCourse.value
+        : modalCourseOptions.value[0]?.id
+    ) || ''
+
   formCourseId.value = preferredCourse
   isModalOpen.value = true
 }
+
+// ========================================
+// EDIT TASK MODAL
+// ========================================
 
 function openEditModal(task: TaskItem) {
   editingTask.value = task
@@ -249,14 +414,77 @@ function openEditModal(task: TaskItem) {
   isModalOpen.value = true
 }
 
+// Open edit modal from TaskDetailView
+async function handleEditFromRoute() {
+  const editId = route.query.edit
+
+  if (
+    typeof editId !== 'string' ||
+    !editId ||
+    !auth.token
+  ) {
+    return
+  }
+
+  try {
+    const res = await apiRequest<{ task: TaskItem }>(
+      `/api/tasks/${encodeURIComponent(editId)}`,
+      {
+        method: 'GET',
+        token: auth.token,
+      }
+    )
+
+    if (!res.ok || !res.data?.task) {
+      errorMessage.value =
+        res.errorMessage ?? 'Gagal memuat tugas untuk diedit.'
+
+      return
+    }
+
+    // Ignore stale navigation
+    if (route.name !== 'tasks' || route.query.edit !== editId) {
+      return
+    }
+
+    const targetTask = res.data.task
+
+    openEditModal(targetTask)
+  } catch {
+    errorMessage.value = 'Tidak dapat terhubung ke server.'
+  } finally {
+    if (route.name === 'tasks' && route.query.edit === editId) {
+      const query = { ...route.query }
+
+      delete query.edit
+
+      await router.replace({
+        name: 'tasks',
+        query,
+      })
+    }
+  }
+}
+
 function closeModal() {
   isModalOpen.value = false
   editingTask.value = null
   formError.value = null
 }
 
+function cancelModal() {
+  if (saving.value) return
+
+  closeModal()
+}
+
+// ========================================
+// SAVE TASK
+// ========================================
+
 async function handleSaveTask() {
   if (!auth.token || saving.value) return
+
   formError.value = null
   successMessage.value = null
 
@@ -270,18 +498,38 @@ async function handleSaveTask() {
     return
   }
 
-  const parsedDueDate = new Date(formDueAtLocal.value)
-  if (!formDueAtLocal.value || Number.isNaN(parsedDueDate.getTime())) {
+  if (formTitle.value.trim().length > 160) {
+    formError.value = 'Judul tugas maksimal 160 karakter.'
+    return
+  }
+
+  if (formDescription.value.trim().length > 2000) {
+    formError.value = 'Deskripsi maksimal 2000 karakter.'
+    return
+  }
+
+  // Interpret datetime-local as WIB
+  const parsedDueDate = new Date(
+    `${formDueAtLocal.value}+07:00`
+  )
+
+  if (
+    !formDueAtLocal.value ||
+    Number.isNaN(parsedDueDate.getTime())
+  ) {
     formError.value = 'Tanggal dan waktu tenggat tidak valid.'
     return
   }
 
   saving.value = true
+
   try {
     const payload = {
       courseId: formCourseId.value,
       title: formTitle.value.trim(),
-      description: formDescription.value.trim() ? formDescription.value.trim() : null,
+      description: formDescription.value.trim()
+        ? formDescription.value.trim()
+        : null,
       dueAt: parsedDueDate.toISOString(),
       priority: formPriority.value,
       repeatRule: formRepeatRule.value,
@@ -298,22 +546,33 @@ async function handleSaveTask() {
       )
 
       if (!res.ok) {
-        formError.value = res.errorMessage ?? 'Gagal memperbarui tugas.'
+        formError.value =
+          res.errorMessage ?? 'Gagal memperbarui tugas.'
+
         return
       }
-      successMessage.value = 'Perubahan tugas berhasil disimpan.'
+
+      successMessage.value =
+        'Perubahan tugas berhasil disimpan.'
     } else {
-      const res = await apiRequest<{ task: TaskItem }>('/api/tasks', {
-        method: 'POST',
-        token: auth.token,
-        body: payload,
-      })
+      const res = await apiRequest<{ task: TaskItem }>(
+        '/api/tasks',
+        {
+          method: 'POST',
+          token: auth.token,
+          body: payload,
+        }
+      )
 
       if (!res.ok) {
-        formError.value = res.errorMessage ?? 'Gagal menambahkan tugas.'
+        formError.value =
+          res.errorMessage ?? 'Gagal menambahkan tugas.'
+
         return
       }
-      successMessage.value = 'Tugas baru berhasil ditambahkan.'
+
+      successMessage.value =
+        'Tugas baru berhasil ditambahkan.'
     }
 
     closeModal()
@@ -325,93 +584,236 @@ async function handleSaveTask() {
   }
 }
 
+// ========================================
+// TOGGLE TASK STATUS
+// ========================================
+
 async function handleToggle(taskId: string) {
   if (!auth.token || togglingId.value) return
+
   togglingId.value = taskId
   successMessage.value = null
+  errorMessage.value = null
+
   try {
-    const res = await apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/toggle`, {
-      method: 'POST',
-      token: auth.token,
-    })
-    if (res.ok) {
-      await loadTasks()
+    const res = await apiRequest<{ task: TaskItem }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/toggle`,
+      {
+        method: 'POST',
+        token: auth.token,
+      }
+    )
+
+    if (!res.ok) {
+      errorMessage.value =
+        res.errorMessage ?? 'Gagal mengubah status tugas.'
+
+      return
     }
+
+    if (res.data?.task) {
+      successMessage.value =
+        res.data.task.status === 'done'
+          ? 'Tugas berhasil ditandai selesai.'
+          : 'Tugas dikembalikan ke status belum selesai.'
+    }
+
+    await loadTasks()
+  } catch {
+    errorMessage.value = 'Tidak dapat terhubung ke server.'
   } finally {
     togglingId.value = null
   }
 }
 
+// ========================================
+// DELETE TASK
+// ========================================
+
 async function handleDelete(task: TaskItem) {
   if (!auth.token || deletingId.value) return
-  const confirmed = window.confirm(`Hapus tugas "${task.title}"?`)
+
+  const confirmed = window.confirm(
+    `Hapus tugas "${task.title}"? Tindakan ini tidak dapat dibatalkan.`
+  )
+
   if (!confirmed) return
 
   deletingId.value = task.id
   successMessage.value = null
+  errorMessage.value = null
+
   try {
-    const res = await apiRequest(`/api/tasks/${encodeURIComponent(task.id)}`, {
-      method: 'DELETE',
-      token: auth.token,
-    })
-    if (res.ok) {
-      successMessage.value = 'Tugas berhasil dihapus.'
-      await loadTasks()
-    } else {
-      errorMessage.value = res.errorMessage ?? 'Gagal menghapus tugas.'
+    const res = await apiRequest(
+      `/api/tasks/${encodeURIComponent(task.id)}`,
+      {
+        method: 'DELETE',
+        token: auth.token,
+      }
+    )
+
+    if (!res.ok) {
+      errorMessage.value =
+        res.errorMessage ?? 'Gagal menghapus tugas.'
+
+      return
     }
+
+    successMessage.value = 'Tugas berhasil dihapus.'
+
+    await loadTasks()
+  } catch {
+    errorMessage.value = 'Tidak dapat terhubung ke server.'
   } finally {
     deletingId.value = null
   }
 }
 
+// ========================================
+// FILTER WATCHERS
+// ========================================
+
 watch(selectedSemester, () => {
   if (
     selectedCourse.value &&
-    !filteredCourseOptions.value.some((c) => c.id === selectedCourse.value)
+    !filteredCourseOptions.value.some(
+      (c) => c.id === selectedCourse.value
+    )
   ) {
     selectedCourse.value = ''
   }
+
   currentPage.value = 1
-  if (auth.token) {
+
+  if (auth.token && initialized) {
     void loadTasks()
   }
 })
 
-watch([selectedCourse, selectedStatus, selectedPriority, sortBy], () => {
-  currentPage.value = 1
-  if (auth.token) {
-    void loadTasks()
-  }
-})
+watch(
+  [selectedCourse, selectedStatus, selectedPriority, sortBy],
+  () => {
+    currentPage.value = 1
 
-let searchDebounce: ReturnType<typeof setTimeout> | null = null
+    if (auth.token && initialized) {
+      void loadTasks()
+    }
+  }
+)
+
 watch(searchQuery, () => {
-  if (searchDebounce) clearTimeout(searchDebounce)
+  if (searchDebounce) {
+    clearTimeout(searchDebounce)
+  }
+
   searchDebounce = setTimeout(() => {
     currentPage.value = 1
-    if (auth.token) {
+
+    if (auth.token && initialized) {
       void loadTasks()
     }
   }, 250)
 })
 
-onMounted(async () => {
-  if (!auth.user && auth.token) {
-    await auth.fetchMe()
+watch(
+  () => route.query.edit,
+  () => {
+    if (initialized && route.name === 'tasks') {
+      void handleEditFromRoute()
+    }
   }
-  await loadMeta()
-  await loadTasks()
+)
+
+// ========================================
+// PAGINATION
+// ========================================
+
+function previousPage() {
+  if (currentPage.value <= 1 || loading.value) return
+
+  currentPage.value--
+
+  void loadTasks()
+}
+
+function nextPage() {
+  if (
+    currentPage.value >= totalPages.value ||
+    loading.value
+  ) {
+    return
+  }
+
+  currentPage.value++
+
+  void loadTasks()
+}
+
+// ========================================
+// LIFECYCLE
+// ========================================
+
+async function initializePage() {
+  initialized = false
+  loading.value = true
+  errorMessage.value = null
+
+  try {
+    if (!auth.user && auth.token) {
+      await auth.fetchMe()
+    }
+
+    await loadMeta()
+    await loadTasks()
+
+    initialized = true
+
+    await handleEditFromRoute()
+  } catch (error) {
+    errorMessage.value =
+      error instanceof Error
+        ? error.message
+        : 'Gagal memuat halaman tugas.'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(async () => {
+  deadlineTimer = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
+
+  await initializePage()
+})
+
+onUnmounted(() => {
+  initialized = false
+  latestRequest++
+
+  if (deadlineTimer !== undefined) {
+    clearInterval(deadlineTimer)
+  }
+
+  if (searchDebounce) {
+    clearTimeout(searchDebounce)
+  }
 })
 </script>
 
 <template>
   <AppShell>
     <div class="space-y-6">
+
       <!-- Header Halaman -->
-      <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div
+        class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center"
+      >
         <div>
-          <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Daftar Tugas</h1>
+          <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">
+            Daftar Tugas
+          </h1>
+
           <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
             Kelola tenggat, prioritas, dan status penyelesaian tugas kuliahmu.
           </p>
@@ -427,7 +829,7 @@ onMounted(async () => {
         </button>
       </div>
 
-      <!-- Notifikasi -->
+      <!-- Notifikasi Berhasil -->
       <div
         v-if="successMessage"
         role="status"
@@ -436,12 +838,22 @@ onMounted(async () => {
         {{ successMessage }}
       </div>
 
+      <!-- Notifikasi Error -->
       <div
         v-if="errorMessage"
         role="alert"
         class="rounded-xl border border-[#B84A27]/35 bg-[#B84A27]/10 px-4 py-3 text-xs font-medium text-[#B84A27] dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
       >
-        {{ errorMessage }}
+        <p>{{ errorMessage }}</p>
+
+        <button
+          type="button"
+          :disabled="loading"
+          class="mt-2 rounded-md border border-current px-3 py-1.5 font-semibold disabled:opacity-50"
+          @click="initializePage"
+        >
+          Coba Lagi
+        </button>
       </div>
 
       <!-- Panel Filter & Pencarian -->
@@ -449,11 +861,13 @@ onMounted(async () => {
         class="space-y-3 rounded-xl border border-stone-300/90 bg-white p-4 shadow-2xs dark:border-zinc-800 dark:bg-[#181A1F]"
       >
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+
           <!-- Search -->
           <div class="relative lg:col-span-2">
             <Search
               class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400"
             />
+
             <input
               v-model="searchQuery"
               type="search"
@@ -462,31 +876,47 @@ onMounted(async () => {
             />
           </div>
 
-          <!-- Semester -->
+          <!-- Filter Semester -->
           <div>
-            <label for="filter-semester" class="sr-only">Filter Semester</label>
+            <label for="filter-semester" class="sr-only">
+              Filter Semester
+            </label>
+
             <select
               id="filter-semester"
               v-model="selectedSemester"
               class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-zinc-800 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
             >
               <option value="">Semua Semester</option>
-              <option v-for="sem in semesters" :key="sem.id" :value="sem.id">
+
+              <option
+                v-for="sem in semesters"
+                :key="sem.id"
+                :value="sem.id"
+              >
                 {{ sem.name }} {{ sem.isActive ? '(Aktif)' : '' }}
               </option>
             </select>
           </div>
 
-          <!-- Mata Kuliah -->
+          <!-- Filter Mata Kuliah -->
           <div>
-            <label for="filter-course" class="sr-only">Filter Mata Kuliah</label>
+            <label for="filter-course" class="sr-only">
+              Filter Mata Kuliah
+            </label>
+
             <select
               id="filter-course"
               v-model="selectedCourse"
               class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-zinc-800 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
             >
               <option value="">Semua Mata Kuliah</option>
-              <option v-for="course in filteredCourseOptions" :key="course.id" :value="course.id">
+
+              <option
+                v-for="course in filteredCourseOptions"
+                :key="course.id"
+                :value="course.id"
+              >
                 {{ course.name }}
               </option>
             </select>
@@ -494,22 +924,34 @@ onMounted(async () => {
 
           <!-- Urutan -->
           <div>
-            <label for="filter-sort" class="sr-only">Urutkan tugas</label>
+            <label for="filter-sort" class="sr-only">
+              Urutkan tugas
+            </label>
+
             <select
               id="filter-sort"
               v-model="sortBy"
               class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3 py-2 text-xs font-medium text-zinc-800 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
             >
-              <option value="due_at">Urutkan: Tenggat Terdekat</option>
-              <option value="priority">Urutkan: Prioritas Tertinggi</option>
-              <option value="created_at">Urutkan: Terbaru Dibuat</option>
+              <option value="due_at">
+                Urutkan: Tenggat Terdekat
+              </option>
+
+              <option value="priority">
+                Urutkan: Prioritas Tertinggi
+              </option>
+
+              <option value="created_at">
+                Urutkan: Terbaru Dibuat
+              </option>
             </select>
           </div>
         </div>
 
-        <!-- Baris Filter Status & Prioritas -->
+        <!-- Filter Status & Prioritas -->
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div class="flex flex-wrap items-center gap-1.5">
+
             <button
               v-for="tab in [
                 { key: 'all', label: 'Semua' },
@@ -531,9 +973,13 @@ onMounted(async () => {
           </div>
 
           <div class="flex items-center gap-2">
-            <label for="filter-priority" class="text-xs text-zinc-500 dark:text-zinc-400">
+            <label
+              for="filter-priority"
+              class="text-xs text-zinc-500 dark:text-zinc-400"
+            >
               Prioritas:
             </label>
+
             <select
               id="filter-priority"
               v-model="selectedPriority"
@@ -552,24 +998,42 @@ onMounted(async () => {
         </div>
       </section>
 
-      <!-- Daftar Kartu Tugas -->
-      <div
-        v-if="loading"
-        class="rounded-xl border border-stone-300/80 bg-white p-8 text-center text-sm text-zinc-500 dark:border-zinc-800 dark:bg-[#181A1F] dark:text-zinc-400"
-      >
-        Memuat tugas kuliah...
+      <!-- Loading Skeleton -->
+      <div v-if="loading" class="space-y-3">
+        <div
+          v-for="item in 3"
+          :key="item"
+          class="animate-pulse rounded-xl border border-stone-300/80 bg-white p-5 dark:border-zinc-800 dark:bg-[#181A1F]"
+        >
+          <div class="flex items-start gap-3">
+            <div class="h-5 w-5 rounded-full bg-stone-200 dark:bg-zinc-700"></div>
+
+            <div class="flex-1 space-y-3">
+              <div class="h-4 w-1/4 rounded bg-stone-200 dark:bg-zinc-700"></div>
+              <div class="h-5 w-2/3 rounded bg-stone-200 dark:bg-zinc-700"></div>
+              <div class="h-3 w-1/2 rounded bg-stone-200 dark:bg-zinc-700"></div>
+            </div>
+          </div>
+        </div>
+
+        <p class="text-center text-xs text-zinc-500 dark:text-zinc-400">
+          Memuat tugas kuliah...
+        </p>
       </div>
 
+      <!-- Empty State -->
       <div
-        v-else-if="tasks.length === 0"
+        v-else-if="tasks.length === 0 && !errorMessage"
         class="rounded-xl border border-dashed border-stone-300 bg-white/80 p-10 text-center dark:border-zinc-700 dark:bg-[#181A1F]/70"
       >
         <p class="text-sm font-semibold text-zinc-800 dark:text-zinc-200">
           Tidak ada tugas yang cocok dengan filter saat ini
         </p>
+
         <p class="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
           Coba ubah filter atau klik tombol "Tambah Tugas" untuk membuat catatan baru.
         </p>
+
         <button
           type="button"
           class="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#1E4D3B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#163B2D] dark:bg-emerald-700"
@@ -580,24 +1044,28 @@ onMounted(async () => {
         </button>
       </div>
 
-      <div v-else class="space-y-3">
+      <!-- Daftar Kartu Tugas -->
+      <div v-else-if="tasks.length > 0" class="space-y-3">
         <article
           v-for="task in tasks"
           :key="task.id"
           class="rounded-xl border border-stone-300/90 bg-white p-4 shadow-2xs transition hover:border-stone-400 dark:border-zinc-800 dark:bg-[#181A1F] dark:hover:border-zinc-700"
           :class="task.status === 'done' ? 'opacity-75' : ''"
         >
-          <div class="flex items-start justify-between gap-3">
-            <div class="flex min-w-0 items-start gap-3">
+          <div class="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
+
+            <div class="flex min-w-0 flex-1 items-start gap-3">
+
+              <!-- Checkbox Selesai -->
               <button
                 type="button"
-                :disabled="togglingId === task.id"
+                :disabled="togglingId !== null"
                 :aria-label="
                   task.status === 'done'
                     ? 'Tandai tugas belum selesai'
                     : 'Tandai tugas selesai'
                 "
-                class="mt-0.5 shrink-0 transition"
+                class="mt-0.5 shrink-0 transition disabled:opacity-50"
                 :class="
                   task.status === 'done'
                     ? 'text-[#1E4D3B] dark:text-emerald-400'
@@ -605,20 +1073,30 @@ onMounted(async () => {
                 "
                 @click="handleToggle(task.id)"
               >
-                <CheckCircle2 v-if="task.status === 'done'" class="h-5 w-5" />
+                <CheckCircle2
+                  v-if="task.status === 'done'"
+                  class="h-5 w-5"
+                />
+
                 <Circle v-else class="h-5 w-5" />
               </button>
 
-              <div class="min-w-0">
+              <div class="min-w-0 flex-1">
+
+                <!-- Badge Mata Kuliah & Prioritas -->
                 <div class="flex flex-wrap items-center gap-2">
+
                   <span
                     v-if="task.courseName"
                     class="inline-flex items-center gap-1.5 rounded-md border border-stone-200 bg-[#FAF9F6] px-2 py-0.5 text-[11px] font-semibold text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
                   >
                     <span
                       class="h-2 w-2 rounded-full"
-                      :style="{ backgroundColor: task.courseColor || '#1E4D3B' }"
+                      :style="{
+                        backgroundColor: task.courseColor || '#1E4D3B'
+                      }"
                     />
+
                     {{ task.courseName }}
                   </span>
 
@@ -629,6 +1107,31 @@ onMounted(async () => {
                     {{ priorityLabel(task.priority) }}
                   </span>
 
+                  <!-- Status Selesai -->
+                  <span
+                    v-if="task.status === 'done'"
+                    class="rounded-md bg-stone-200 px-2 py-0.5 text-[11px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+                  >
+                    Selesai
+                  </span>
+
+                  <!-- Status Terlambat -->
+                  <span
+                    v-else-if="isTaskOverdue(task)"
+                    class="rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700 dark:bg-red-500/15 dark:text-red-300"
+                  >
+                    Terlambat
+                  </span>
+
+                  <!-- Status Mendekati Tenggat -->
+                  <span
+                    v-else-if="isTaskDueSoon(task)"
+                    class="rounded-md bg-orange-100 px-2 py-0.5 text-[11px] font-semibold text-orange-700 dark:bg-orange-500/15 dark:text-orange-300"
+                  >
+                    Mendekati Tenggat
+                  </span>
+
+                  <!-- Repeat Rule -->
                   <span
                     v-if="task.repeatRule === 'weekly'"
                     class="inline-flex items-center gap-1 rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
@@ -638,53 +1141,89 @@ onMounted(async () => {
                   </span>
                 </div>
 
+                <!-- Judul Tugas: Clickable -->
                 <h2
-                  class="mt-1.5 text-base font-semibold text-zinc-900 dark:text-zinc-100"
-                  :class="task.status === 'done' ? 'line-through text-zinc-500 dark:text-zinc-400' : ''"
+                  class="mt-1.5 text-base font-semibold"
+                  :class="
+                    task.status === 'done'
+                      ? 'line-through text-zinc-500 dark:text-zinc-400'
+                      : 'text-zinc-900 dark:text-zinc-100'
+                  "
                 >
-                  {{ task.title }}
+                  <RouterLink
+                    :to="{
+                      name: 'task-detail',
+                      params: { id: task.id },
+                    }"
+                    class="break-words transition hover:text-[#1E4D3B] hover:underline dark:hover:text-emerald-400"
+                  >
+                    {{ task.title }}
+                  </RouterLink>
                 </h2>
 
+                <!-- Deskripsi -->
                 <p
                   v-if="task.description"
-                  class="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400"
+                  class="mt-1 line-clamp-2 break-words text-xs leading-relaxed text-zinc-600 dark:text-zinc-400"
                 >
                   {{ task.description }}
                 </p>
 
+                <!-- Deadline -->
                 <div class="mt-2.5 flex flex-wrap items-center gap-3 text-xs">
                   <span
                     class="inline-flex items-center gap-1 font-medium"
-                    :class="
-                      isTaskOverdue(task)
-                        ? 'text-[#B84A27] dark:text-rose-400'
-                        : 'text-zinc-500 dark:text-zinc-400'
-                    "
+                    :class="deadlineClass(task)"
                   >
                     <Clock class="h-3.5 w-3.5" />
+
                     Tenggat: {{ formatDueDate(task.dueAt) }}
-                    <template v-if="isTaskOverdue(task)">· Terlambat</template>
+                  </span>
+
+                  <!-- Countdown -->
+                  <span
+                    v-if="task.status !== 'done'"
+                    class="font-semibold"
+                    :class="deadlineClass(task)"
+                  >
+                    {{ getRemainingTime(task) }}
                   </span>
                 </div>
               </div>
             </div>
 
-            <!-- Aksi Edit & Hapus -->
-            <div class="flex shrink-0 items-center gap-1">
+            <!-- Aksi Detail, Edit & Hapus -->
+            <div class="ml-auto flex shrink-0 items-center gap-1">
+
+              <!-- Detail Tugas -->
+              <button
+                type="button"
+                aria-label="Lihat detail tugas"
+                title="Lihat detail tugas"
+                class="rounded-lg p-2 text-zinc-500 transition hover:bg-stone-100 hover:text-[#1E4D3B] dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-emerald-400"
+                @click="openTaskDetail(task.id)"
+              >
+                <Eye class="h-4 w-4" />
+              </button>
+
+              <!-- Edit Tugas -->
               <button
                 type="button"
                 aria-label="Edit tugas"
+                title="Edit tugas"
                 class="rounded-lg p-2 text-zinc-500 transition hover:bg-stone-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
                 @click="openEditModal(task)"
               >
                 <Pencil class="h-4 w-4" />
               </button>
 
+              <!-- Hapus Tugas -->
               <button
                 type="button"
-                :disabled="deletingId === task.id"
+                :disabled="deletingId !== null"
                 aria-label="Hapus tugas"
-                class="rounded-lg p-2 text-zinc-500 transition hover:bg-[#B84A27]/10 hover:text-[#B84A27] dark:text-zinc-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                title="Hapus tugas"
+                class="rounded-lg p-2 text-zinc-500 transition hover:bg-[#B84A27]/10 hover:text-[#B84A27] disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
                 @click="handleDelete(task)"
               >
                 <Trash2 class="h-4 w-4" />
@@ -694,7 +1233,7 @@ onMounted(async () => {
         </article>
       </div>
 
-      <!-- Paginasi Sederhana -->
+      <!-- Pagination -->
       <div
         v-if="totalPages > 1"
         class="flex items-center justify-between rounded-xl border border-stone-300/80 bg-white px-4 py-3 text-xs dark:border-zinc-800 dark:bg-[#181A1F]"
@@ -702,20 +1241,22 @@ onMounted(async () => {
         <span class="text-zinc-500 dark:text-zinc-400">
           Halaman {{ currentPage }} dari {{ totalPages }}
         </span>
+
         <div class="flex items-center gap-2">
           <button
             type="button"
-            :disabled="currentPage <= 1"
+            :disabled="currentPage <= 1 || loading"
             class="rounded-lg border border-stone-300 px-3 py-1.5 font-semibold disabled:opacity-40 dark:border-zinc-700"
-            @click="currentPage--; void loadTasks()"
+            @click="previousPage"
           >
             Sebelumnya
           </button>
+
           <button
             type="button"
-            :disabled="currentPage >= totalPages"
+            :disabled="currentPage >= totalPages || loading"
             class="rounded-lg border border-stone-300 px-3 py-1.5 font-semibold disabled:opacity-40 dark:border-zinc-700"
-            @click="currentPage++; void loadTasks()"
+            @click="nextPage"
           >
             Berikutnya
           </button>
@@ -727,25 +1268,34 @@ onMounted(async () => {
     <div
       v-if="isModalOpen"
       class="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4 backdrop-blur-2xs"
-      @click.self="closeModal"
+      @click.self="cancelModal"
     >
       <div
-        class="w-full max-w-lg rounded-xl border border-stone-300 bg-white p-6 shadow-lg dark:border-zinc-800 dark:bg-[#181A1F]"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="task-modal-title"
+        class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-stone-300 bg-white p-6 shadow-lg dark:border-zinc-800 dark:bg-[#181A1F]"
       >
         <div class="mb-4 flex items-center justify-between">
-          <h2 class="text-lg font-bold tracking-tight">
+          <h2
+            id="task-modal-title"
+            class="text-lg font-bold tracking-tight"
+          >
             {{ editingTask ? 'Edit Tugas' : 'Tambah Tugas Baru' }}
           </h2>
+
           <button
             type="button"
+            :disabled="saving"
             aria-label="Tutup modal"
-            class="rounded-lg p-1.5 text-zinc-500 hover:bg-stone-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
-            @click="closeModal"
+            class="rounded-lg p-1.5 text-zinc-500 hover:bg-stone-100 disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-zinc-800"
+            @click="cancelModal"
           >
             <X class="h-4 w-4" />
           </button>
         </div>
 
+        <!-- Form Error -->
         <div
           v-if="formError"
           role="alert"
@@ -754,7 +1304,12 @@ onMounted(async () => {
           {{ formError }}
         </div>
 
-        <form class="space-y-4" @submit.prevent="handleSaveTask">
+        <form
+          class="space-y-4"
+          @submit.prevent="handleSaveTask"
+        >
+
+          <!-- Mata Kuliah -->
           <div>
             <label
               for="task-course"
@@ -762,22 +1317,36 @@ onMounted(async () => {
             >
               Mata Kuliah
             </label>
+
             <select
               id="task-course"
               v-model="formCourseId"
               required
+              :disabled="saving"
               class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3 py-2 text-sm text-zinc-900 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
             >
-              <option value="" disabled>Pilih mata kuliah</option>
-              <option v-for="c in courses" :key="c.id" :value="c.id">
+              <option value="" disabled>
+                Pilih mata kuliah
+              </option>
+
+              <option
+                v-for="c in courses"
+                :key="c.id"
+                :value="c.id"
+              >
                 {{ c.name }}
               </option>
             </select>
-            <p v-if="courses.length === 0" class="mt-1 text-xs text-[#B84A27] dark:text-amber-400">
+
+            <p
+              v-if="courses.length === 0"
+              class="mt-1 text-xs text-[#B84A27] dark:text-amber-400"
+            >
               Belum ada mata kuliah. Tambahkan dulu di menu Mata Kuliah.
             </p>
           </div>
 
+          <!-- Judul Tugas -->
           <div>
             <label
               for="task-title"
@@ -785,29 +1354,39 @@ onMounted(async () => {
             >
               Judul Tugas
             </label>
+
             <input
               id="task-title"
               v-model="formTitle"
               type="text"
               required
+              maxlength="160"
+              :disabled="saving"
               placeholder="Contoh: Laporan Praktikum Basis Data Modul 4"
               class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3.5 py-2 text-sm text-zinc-900 placeholder-zinc-400 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
             />
+
+            <p class="mt-1 text-right text-[11px] text-zinc-500">
+              {{ formTitle.length }}/160
+            </p>
           </div>
 
+          <!-- Tenggat & Prioritas -->
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
                 for="task-due"
                 class="mb-1 block text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400"
               >
-                Tenggat Waktu
+                Tenggat Waktu (WIB)
               </label>
+
               <input
                 id="task-due"
                 v-model="formDueAtLocal"
                 type="datetime-local"
                 required
+                :disabled="saving"
                 class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3 py-2 text-sm text-zinc-900 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
               />
             </div>
@@ -819,9 +1398,11 @@ onMounted(async () => {
               >
                 Prioritas
               </label>
+
               <select
                 id="task-priority"
                 v-model="formPriority"
+                :disabled="saving"
                 class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3 py-2 text-sm text-zinc-900 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
               >
                 <option value="low">Rendah</option>
@@ -831,6 +1412,7 @@ onMounted(async () => {
             </div>
           </div>
 
+          <!-- Pengulangan -->
           <div>
             <label
               for="task-repeat"
@@ -838,16 +1420,24 @@ onMounted(async () => {
             >
               Pengulangan
             </label>
+
             <select
               id="task-repeat"
               v-model="formRepeatRule"
+              :disabled="saving"
               class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3 py-2 text-sm text-zinc-900 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
             >
-              <option value="none">Sekali saja</option>
-              <option value="weekly">Berulang tiap minggu</option>
+              <option value="none">
+                Sekali saja
+              </option>
+
+              <option value="weekly">
+                Berulang tiap minggu
+              </option>
             </select>
           </div>
 
+          <!-- Deskripsi -->
           <div>
             <label
               for="task-description"
@@ -855,29 +1445,45 @@ onMounted(async () => {
             >
               Catatan / Deskripsi (Opsional)
             </label>
+
             <textarea
               id="task-description"
               v-model="formDescription"
               rows="3"
+              maxlength="2000"
+              :disabled="saving"
               placeholder="Detail format pengumpulan, tautan materi, atau catatan revisi..."
               class="w-full rounded-lg border border-stone-300 bg-[#FAF9F6] px-3.5 py-2 text-sm text-zinc-900 placeholder-zinc-400 outline-none focus:border-[#1E4D3B] dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
             />
+
+            <p class="mt-1 text-right text-[11px] text-zinc-500">
+              {{ formDescription.length }}/2000
+            </p>
           </div>
 
+          <!-- Tombol Form -->
           <div class="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"
-              class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-zinc-700 hover:bg-stone-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-              @click="closeModal"
+              :disabled="saving"
+              class="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-zinc-700 hover:bg-stone-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              @click="cancelModal"
             >
               Batal
             </button>
+
             <button
               type="submit"
               :disabled="saving || courses.length === 0"
-              class="rounded-lg bg-[#1E4D3B] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#163B2D] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-emerald-700 dark:hover:bg-emerald-600"
+              class="rounded-lg bg-[#1E4D3B] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#163B2D] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-emerald-700"
             >
-              {{ saving ? 'Menyimpan...' : editingTask ? 'Simpan Perubahan' : 'Simpan Tugas' }}
+              {{
+                saving
+                  ? 'Menyimpan...'
+                  : editingTask
+                    ? 'Simpan Perubahan'
+                    : 'Simpan Tugas'
+              }}
             </button>
           </div>
         </form>

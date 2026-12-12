@@ -5,11 +5,13 @@ import { z } from 'zod'
 import { createDb } from '../db'
 import { courses, semesters, tasks } from '../db/schema'
 import { formatZodErrors, jsonError } from '../lib/validation'
+import { deleteObjects, findAttachmentKeys } from '../lib/attachments'
 import { requireAuth, type AuthBindings, type AuthVariables } from '../middleware/auth'
 
 type TaskRouteEnv = {
   Bindings: AuthBindings & {
     DB: D1Database
+    BUCKET: R2Bucket
   }
   Variables: AuthVariables
 }
@@ -521,7 +523,11 @@ taskRoutes.delete('/:id', async (c) => {
     return jsonError(c, 403, 'FORBIDDEN', 'Anda tidak berhak menghapus tugas ini')
   }
 
+  const fileKeys = await findAttachmentKeys(db, eq(tasks.id, taskId))
+
   await db.delete(tasks).where(and(eq(tasks.id, taskId), eq(tasks.userId, userId)))
+
+  await deleteObjects(c.env.BUCKET, fileKeys)
 
   return c.json({ deleted: true, id: taskId })
 })

@@ -3,6 +3,7 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '../components/AppShell.vue'
+import TaskAttachments from '../components/TaskAttachments.vue'
 import { useAuthStore } from '../stores/auth'
 import { apiRequest } from '../api/client'
 
@@ -425,24 +426,8 @@ onUnmounted(() => {
             </p>
           </div>
 
-          <!-- Lampiran: persiapan Sprint 3 -->
-          <div class="border-t border-stone-200 pt-5 dark:border-zinc-800">
-            <h3 class="text-sm font-semibold">
-              Lampiran
-            </h3>
-
-            <div
-              class="mt-3 rounded-xl border border-dashed border-stone-300 p-6 text-center dark:border-zinc-700"
-            >
-              <p class="text-sm font-medium">
-                Fitur lampiran belum tersedia
-              </p>
-
-              <p class="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                Penyimpanan lampiran akan diintegrasikan dengan Cloudflare R2.
-              </p>
-            </div>
-          </div>
+          <!-- Lampiran -->
+          <TaskAttachments :task-id="task.id" />
 
           <!-- Aksi -->
           <div class="space-y-3 border-t border-stone-200 pt-5 dark:border-zinc-800">

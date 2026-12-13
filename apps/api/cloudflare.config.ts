@@ -8,6 +8,11 @@ export default defineConfig({
     entrypoint,
     // 00:00 UTC = 07:00 WIB
     triggers: [triggers.scheduled({ schedule: '0 0 * * *' })],
+    // Web dan API satu alamat: /api/* ke Hono, sisanya file Vue
+    assets: {
+      notFoundHandling: 'single-page-application',
+      runWorkerFirst: ['/api/*'],
+    },
     env: {
       DB: bindings.d1(),
       JWT_SECRET: bindings.secret(),
